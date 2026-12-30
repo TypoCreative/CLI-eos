@@ -77,7 +77,9 @@ fn help_describes_commands_and_options_without_setup() {
     ] {
         assert_eq!(help(&[cmd, "--help"]), help(&["help", cmd]));
     }
-    assert!(help(&["help", "update"]).contains("--path"));
+    let update = help(&["help", "update"]);
+    assert!(update.contains("--path"));
+    assert!(update.contains("--github"));
     assert!(!home.run(&["help", "unknown"]).status.success());
     assert_eq!(fs::read_dir(&home.0).unwrap().count(), 0);
 }
@@ -87,6 +89,8 @@ fn update_rejects_invalid_sources_and_non_installed_binary() {
     let home = TestHome::new("update");
     for args in [
         &["update", "--path"][..],
+        &["update", "--github", "--path", "."],
+        &["update", "--github"],
         &["update", "--path", "."],
         &["update", "--path", env!("CARGO_MANIFEST_DIR")],
     ] {

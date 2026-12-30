@@ -27,16 +27,22 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "update",
-        summary: "Bangun ulang CLI dari kode lokal dan sinkronkan skill.",
-        details: r#"Opsi
-  --path <folder>  Folder kode sumber EOS yang tepercaya.
+        summary: "Perbarui CLI dari GitHub atau kode lokal, lalu sinkronkan skill.",
+        details: r#"Penggunaan
+  eos update [--github | --path <folder>]
 
-Jalankan dari instalasi ~/.local/bin atau ~/.cargo/bin dengan Rust 1.89+.
-Tanpa --path, EOS memakai folder sumber awal di direktori pengguna.
-Perbarui kode di folder tersebut terlebih dahulu. EOS menjalankan Cargo
-secara offline, lalu menjalankan eos sync.
+Opsi
+  --github         Ambil branch main dari github.com/TypoCreative/CLI-eos.
+  --path <folder>  Bangun secara offline dari folder kode EOS tepercaya.
+
+Paket macOS dan Linux mengambil rilis terbaru tanpa Rust. Instalasi Git
+dan Windows memakai GitHub, sementara build lokal memakai folder asal.
+Untuk membangun dari kode, gunakan Rust 1.89+ dan Cargo.
+Lokasi instalasi yang didukung adalah ~/.local/bin dan ~/.cargo/bin.
 
 Contoh
+  eos update
+  eos update --github
   eos update --path ~/Documents/Personal/cli-eos"#,
     },
     Command {

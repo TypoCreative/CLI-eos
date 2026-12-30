@@ -1,0 +1,63 @@
+name: Build EOS packages
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked --features github-release
+      - run: cargo +stable build --locked --release --features github-release
+      - name: Package native executable
+        shell: python
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          import os, subprocess, tarfile, tomllib, zipfile
+          from pathlib import Path
+          target = os.environ["TARGET"]
+          host = subprocess.check_output(["rustc", "+stable", "-vV"], text=True)
+          assert f"host: {target}" in host.splitlines(), host
+          binary = Path("target/release") / ("eos.exe" if os.name == "nt" else "eos")
+          version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+          assert subprocess.check_output([binary, "--version"], text=True).strip() == f"eos {version}"
+          if os.name == "nt":
+              with zipfile.ZipFile(f"eos-{target}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+                  archive.write(binary, binary.name)
+                  archive.write("README.md")
+          else:
+              with tarfile.open(f"eos-{target}.tar.gz", "w:gz") as archive:
+                  archive.add(binary, binary.name)
+                  archive.add("README.md")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eos-${{ matrix.target }}
+          path: eos-${{ matrix.target }}.*
+          if-no-files-found: error
+          retention-days: 7
