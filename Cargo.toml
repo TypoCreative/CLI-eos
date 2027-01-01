@@ -1,6 +1,6 @@
 [package]
 name = "eos"
-version = "0.5.0"
+version = "0.5.1"
 description = "Kelola skill EOS, profil proyek, dan catatan handoff lokal untuk asisten AI"
 repository = "https://github.com/TypoCreative/CLI-eos.git"
 edition = "2021"

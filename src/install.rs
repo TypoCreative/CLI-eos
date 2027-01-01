@@ -5,8 +5,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const SKILL: &[u8] = include_bytes!("../skills/eos/SKILL.md");
+const SKILL: &str = include_str!("../skills/eos/SKILL.md");
 const MARKER: &str = ".eos-installed";
+// Original SKILL.md files, with LF line endings, before link migration.
+const LEGACY_SKILLS: &[&str] = &[
+    "2bd96e88a8d51757", // 0.4.0
+    "474a918ce5582ad5", // 0.5.0
+];
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 // Identifies edits to a local managed file. This is not a signature.
@@ -66,13 +71,13 @@ fn verify_bundle(global: &Path, install: bool) -> Result<()> {
         )
         .into());
     }
-    if current == SKILL {
+    if current == SKILL.as_bytes() {
         return Ok(());
     }
     if !install {
         return Err("EOS skill update available. Run eos sync.".into());
     }
-    let desired = fingerprint(SKILL);
+    let desired = fingerprint(SKILL.as_bytes());
     let stage = Stage::new(global.parent().expect("global skills directory"))?;
     let next_skill = stage.0.join("SKILL.md");
     let next_meta = stage.0.join(MARKER);
@@ -87,64 +92,60 @@ fn verify_bundle(global: &Path, install: bool) -> Result<()> {
     Ok(())
 }
 
-fn verify_link(global: &Path, user_dir: &Path, install: bool) -> Result<()> {
+fn verify_link(global: &Path) -> Result<PathBuf> {
     let target = fs::read_link(global)?;
     let actual = global.canonicalize().map_err(|err| {
         format!("Cannot resolve {} -> {} ({err}). Inspect the link and move it aside before running eos setup.", global.display(), target.display())
     })?;
     let file = actual.join("SKILL.md");
-    if !file.is_file() {
+    if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Err(format!(
             "Missing SKILL.md at {}. Inspect the existing link.",
             actual.display()
         )
         .into());
     }
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/eos");
-    if checkout.canonicalize().ok().as_ref() != Some(&actual) && fs::read(file)? != SKILL {
+    // Git may check out the same skill with different line endings.
+    let linked = fs::read_to_string(file)?.replace("\r\n", "\n");
+    if linked != SKILL.replace("\r\n", "\n")
+        && !LEGACY_SKILLS.contains(&fingerprint(linked.as_bytes()).as_str())
+    {
         return Err(format!(
-            "Another skill is linked at {}. Inspect it before reinstalling.",
+            "Modified or unknown skill linked at {}. Inspect it before reinstalling.",
             global.display()
         )
         .into());
     }
-    #[cfg(unix)]
-    {
-        let bridge = user_dir.join(".local/share/eos/skills/eos");
-        if target == bridge && bridge.is_symlink() {
-            if install {
-                let stage = Stage::new(global.parent().expect("global skills directory"))?;
-                let replacement = stage.0.join("eos");
-                std::os::unix::fs::symlink(&actual, &replacement)?;
-                fs::rename(replacement, global)?;
-                match fs::remove_file(&bridge) {
-                    Err(err) if err.kind() != ErrorKind::NotFound => return Err(err.into()),
-                    _ => {}
-                }
-                if let Some(skills) = bridge.parent() {
-                    let _ = fs::remove_dir(skills);
-                    let _ = fs::remove_dir(user_dir.join(".local/share/eos"));
-                }
-            } else {
-                eprintln!("Legacy EOS link detected. Run eos setup to migrate.");
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = (user_dir, install);
-    Ok(())
+    Ok(target)
 }
 
 pub fn run(global_home: &Path, install: bool) -> Result<()> {
     let parent = global_home.join(".agents/skills");
     let global = parent.join("eos");
-    match global.symlink_metadata() {
-        Ok(meta) if meta.is_symlink() => return verify_link(&global, global_home, install),
+    // Serialize competing migrations before validating or detaching the
+    // old link. Lock its parent so no lock file remains in the skill tree.
+    #[cfg(unix)]
+    let _migration_lock = if install && global.is_symlink() {
+        let dir = fs::File::open(&parent)?;
+        dir.lock()?;
+        Some(dir)
+    } else {
+        None
+    };
+    let link = match global.symlink_metadata() {
+        Ok(meta) if meta.is_symlink() => {
+            let target = verify_link(&global)?;
+            if !install {
+                eprintln!("Linked EOS skill detected. Run eos setup to install an independent global copy.");
+                return Ok(());
+            }
+            Some(target)
+        }
         Ok(meta) if meta.is_dir() => return verify_bundle(&global, install),
         Ok(_) => return Err(format!("Expected a skill directory at {}.", global.display()).into()),
-        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) if err.kind() == ErrorKind::NotFound => None,
         Err(err) => return Err(err.into()),
-    }
+    };
     if !install {
         return Err("EOS skill missing from ~/.agents/skills/eos. Run eos setup.".into());
     }
@@ -153,11 +154,38 @@ pub fn run(global_home: &Path, install: bool) -> Result<()> {
     fs::write(stage.0.join("SKILL.md"), SKILL)?;
     fs::write(
         stage.0.join(MARKER),
-        format!("EOS skill v1\n{}\n", fingerprint(SKILL)),
+        format!("EOS skill v1\n{}\n", fingerprint(SKILL.as_bytes())),
     )?;
-    match fs::rename(&stage.0, &global) {
-        Ok(()) => Ok(()),
-        Err(_) if global.is_dir() && !global.is_symlink() => verify_bundle(&global, install),
-        Err(err) => Err(err.into()),
+    // A directory cannot be renamed over a symlink. Detach only the link
+    // after the entire bundle is staged, leaving the checkout untouched.
+    if let Some(target) = &link {
+        if fs::read_link(&global)? != *target {
+            return Err("EOS skill link changed during setup. Retry eos setup.".into());
+        }
+        #[cfg(windows)]
+        fs::remove_dir(&global)?;
+        #[cfg(not(windows))]
+        fs::remove_file(&global)?;
     }
+    if let Err(err) = fs::rename(&stage.0, &global) {
+        if global.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            return verify_bundle(&global, install);
+        }
+        if let Some(target) = &link {
+            // Never overwrite another installation during rollback.
+            #[cfg(unix)]
+            let _ = std::os::unix::fs::symlink(target, &global);
+            #[cfg(windows)]
+            let _ = std::os::windows::fs::symlink_dir(target, &global);
+        }
+        return Err(err.into());
+    }
+    #[cfg(unix)]
+    if let Some(target) = link {
+        let bridge = global_home.join(".local/share/eos/skills/eos");
+        if target == bridge && bridge.is_symlink() {
+            fs::remove_file(&bridge)?;
+        }
+    }
+    Ok(())
 }

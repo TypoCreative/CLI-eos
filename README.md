@@ -62,7 +62,7 @@ Pastikan `$HOME\.cargo\bin` ada di `PATH` jika menggunakan lokasi bawaan Cargo.
 
 ### Verifikasi
 
-`eos doctor` menampilkan versi EOS, profil aktif, serta lokasi CLI dan skill. Tampilan `global defaults` berarti folder aktif belum memiliki profil EOS. Coba `eos help` untuk melihat daftar perintah.
+`eos doctor` menampilkan versi EOS, profil aktif, serta lokasi CLI dan skill. Baris `Skill` seharusnya mengarah ke `~/.agents/skills/eos/SKILL.md` dengan jalur lengkap akun pengguna. Tampilan `global defaults` berarti folder aktif belum memiliki profil EOS. Coba `eos help` untuk melihat daftar perintah.
 
 ## Contoh penggunaan
 
@@ -111,7 +111,9 @@ Gunakan `eos update --github` untuk beralih ke GitHub atau `eos update --path /l
 
 **Migrasi dari 0.4.0 atau instalasi manual.** Jalankan `eos doctor` untuk memeriksa lokasi binary. Ulangi perintah instalasi GitHub ke lokasi yang sama dengan menambahkan `--force` setelah `cargo install` jika Cargo meminta izin mengganti binary lama. Lanjutkan dengan `eos setup` dan `eos doctor`.
 
-**Konflik skill.** EOS mempertahankan symlink pengembangan yang valid. Jika ada perubahan lokal atau symlink menunjuk ke skill berbeda, periksa `~/.agents/skills/eos` dan cadangkan perubahan sebelum menjalankan `eos sync` kembali.
+**Jika `Skill` mengarah ke folder proyek.** Versi lama bisa mempertahankan symlink ke kode sumber. Mulai 0.5.1, jalankan `eos setup` atau `eos sync` dari folder mana pun untuk mengganti symlink skill bawaan dengan salinan mandiri di `~/.agents/skills/eos`. File sumber tetap utuh. Setelah migrasi, folder kode sumber bisa dipindahkan tanpa memengaruhi skill global. Periksa hasilnya dengan `eos doctor`.
+
+**Konflik skill.** Jika symlink rusak, isi skill sudah diedit, atau folder itu berisi skill lain, EOS menghentikan pemasangan. Periksa dan cadangkan perubahan yang diperlukan, lalu pindahkan tautan atau folder yang bermasalah dari `~/.agents/skills/eos` sebelum menjalankan `eos setup` kembali.
 
 ## Pengembangan lokal
 

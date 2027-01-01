@@ -26,6 +26,24 @@ impl TestHome {
     fn skill(&self) -> PathBuf {
         self.0.join(".agents/skills/eos")
     }
+
+    fn assert_global_skill(&self) {
+        let file = self.skill().join("SKILL.md");
+        assert!(!self.skill().is_symlink());
+        assert!(self.skill().join(".eos-installed").is_file());
+        assert_eq!(file.canonicalize().unwrap(), file);
+        assert_eq!(
+            fs::read(&file).unwrap(),
+            include_bytes!("../skills/eos/SKILL.md")
+        );
+        let doctor = self.run(&["doctor"]);
+        assert!(doctor.status.success(), "{doctor:?}");
+        let expected = format!("Skill  {}", file.display());
+        assert!(String::from_utf8(doctor.stdout)
+            .unwrap()
+            .lines()
+            .any(|l| l == expected));
+    }
 }
 
 impl Drop for TestHome {
@@ -110,11 +128,7 @@ fn fresh_setup_installs_one_self_contained_skill() {
         let out = home.run(&[cmd]);
         assert!(out.status.success(), "{out:?}");
         assert_eq!(fs::read_dir(&home.0).unwrap().count(), 1);
-        assert!(!home.skill().is_symlink());
-        assert_eq!(
-            fs::read_to_string(home.skill().join("SKILL.md")).unwrap(),
-            include_str!("../skills/eos/SKILL.md")
-        );
+        home.assert_global_skill();
     }
 }
 
@@ -137,6 +151,24 @@ fn preserves_custom_skill_and_local_edits() {
 #[test]
 fn simultaneous_setups_converge() {
     let home = TestHome::new("parallel");
+    run_parallel_setups(&home);
+}
+
+#[cfg(unix)]
+#[test]
+fn simultaneous_migrations_converge_with_crlf_source() {
+    let home = TestHome::new("parallel-migration");
+    let source = home.0.join("source");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir_all(home.skill().parent().unwrap()).unwrap();
+    let crlf = include_str!("../skills/eos/SKILL.md").replace('\n', "\r\n");
+    fs::write(source.join("SKILL.md"), &crlf).unwrap();
+    std::os::unix::fs::symlink(&source, home.skill()).unwrap();
+    run_parallel_setups(&home);
+    assert_eq!(fs::read_to_string(source.join("SKILL.md")).unwrap(), crlf);
+}
+
+fn run_parallel_setups(home: &TestHome) {
     let gate = std::sync::Barrier::new(8);
     std::thread::scope(|scope| {
         let jobs: Vec<_> = (0..8)
@@ -152,12 +184,41 @@ fn simultaneous_setups_converge() {
             assert!(out.status.success(), "{out:?}");
         }
     });
+    home.assert_global_skill();
     assert_eq!(
         fs::read_dir(home.skill().parent().unwrap())
             .unwrap()
             .count(),
         1
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_and_sync_replace_source_links_without_touching_the_source() {
+    for cmd in ["setup", "sync"] {
+        let home = TestHome::new(&format!("linked-{cmd}"));
+        let checkout = home.0.join("Documents/cli-eos");
+        let source = checkout.join("skills/eos");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(home.skill().parent().unwrap()).unwrap();
+        let original = include_bytes!("../skills/eos/SKILL.md");
+        fs::write(source.join("SKILL.md"), original).unwrap();
+        std::os::unix::fs::symlink(&source, home.skill()).unwrap();
+
+        let before = home.run(&["doctor"]);
+        assert!(String::from_utf8_lossy(&before.stderr).contains("eos setup"));
+        assert_eq!(fs::read_link(home.skill()).unwrap(), source);
+
+        let out = home.run(&[cmd]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(fs::read(source.join("SKILL.md")).unwrap(), original);
+        assert!(!source.join(".eos-installed").exists());
+        fs::rename(&checkout, home.0.join("moved checkout")).unwrap();
+        home.assert_global_skill();
+        assert!(home.run(&[cmd]).status.success());
+        home.assert_global_skill();
+    }
 }
 
 #[cfg(unix)]
@@ -176,9 +237,26 @@ fn migrates_legacy_links_and_keeps_project_data() {
     assert!(home.run(&["status"]).status.success());
     let out = home.run(&["setup"]);
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(fs::read_link(home.skill()).unwrap(), source);
+    home.assert_global_skill();
     assert!(!old.is_symlink());
     assert!(project_data.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_to_replace_a_link_to_a_custom_skill() {
+    let home = TestHome::new("linked-custom");
+    let source = home.0.join("Documents/cli-eos/skills/eos");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(home.skill().parent().unwrap()).unwrap();
+    let edited = concat!(include_str!("../skills/eos/SKILL.md"), "\nLocal edit\n");
+    fs::write(source.join("SKILL.md"), edited).unwrap();
+    std::os::unix::fs::symlink(&source, home.skill()).unwrap();
+    for cmd in ["setup", "sync", "doctor"] {
+        assert!(!home.run(&[cmd]).status.success());
+        assert_eq!(fs::read_link(home.skill()).unwrap(), source);
+        assert_eq!(fs::read_to_string(source.join("SKILL.md")).unwrap(), edited);
+    }
 }
 
 #[cfg(unix)]

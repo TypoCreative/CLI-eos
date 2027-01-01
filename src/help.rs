@@ -18,12 +18,12 @@ const COMMANDS: &[Command] = &[
     Command {
         name: "setup",
         summary: "Pasang skill EOS di ~/.agents/skills/eos.",
-        details: "Jalankan sekali setelah memasang CLI. Symlink yang valid tetap dipakai.",
+        details: "Jalankan dari folder mana pun. EOS mengganti symlink skill bawaan lama\ndengan salinan global mandiri dan membiarkan file sumber tetap utuh.",
     },
     Command {
         name: "sync",
         summary: "Perbarui skill global dari CLI yang terpasang.",
-        details: "Gunakan setelah mengganti binary secara manual. EOS menjaga edit lokal\ndan membaca skill yang ditautkan langsung dari sumbernya.",
+        details: "Gunakan setelah mengganti binary secara manual. EOS memperbarui salinan\nglobal, memigrasikan symlink skill bawaan lama, dan menjaga edit lokal.",
     },
     Command {
         name: "update",
